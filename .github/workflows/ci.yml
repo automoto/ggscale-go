@@ -36,6 +36,9 @@ jobs:
       - name: go vet
         run: go vet ./...
 
+      - name: govulncheck
+        run: make vulncheck
+
       - name: go vet (browser build)
         run: make vet-js
 

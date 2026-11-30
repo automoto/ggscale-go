@@ -1,6 +1,6 @@
 module github.com/automoto/ggscale-go
 
-go 1.26.6
+go 1.26.11
 
 require (
 	github.com/pion/logging v0.2.4

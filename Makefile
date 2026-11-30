@@ -45,9 +45,10 @@ vet:
 vet-js:
 	GOOS=js GOARCH=wasm go vet ./...
 
+GOVULNCHECK_VERSION ?= v1.10.0
+
 vulncheck:
-	go install golang.org/x/vuln/cmd/govulncheck@latest
-	govulncheck ./...
+	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
 
 tidy:
 	go mod tidy
