@@ -3,6 +3,7 @@ package ggscale
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -247,6 +248,8 @@ func TestRelayService_Move_should_cut_the_jitter_to_move_by(t *testing.T) {
 	assert.Equal(t, 20*time.Second, maxSeen)
 	assert.Equal(t, 20*time.Second, waited)
 
+	_, err = c.Relay.GetCredentials(context.Background()) // the move removed turn:a
+	require.NoError(t, err)
 	_, _, err = c.Relay.Move(context.Background(), RelayDrainingEvent{TurnURLs: []string{"turn:a"}, MoveBy: now.Add(10 * time.Minute)})
 	require.NoError(t, err)
 	assert.Equal(t, time.Minute, maxSeen)
@@ -368,4 +371,61 @@ func TestRelayService_should_not_repeat_move_from_on_a_later_request(t *testing.
 	require.NoError(t, err)
 	require.True(t, moved)
 	assert.Equal(t, "m1", ft.gotReq.Query.Get("match_id"))
+}
+
+func TestRelayService_Move_should_fire_when_KeepFresh_already_fetched_another_relay(t *testing.T) {
+	c, ft := moveClient(t, func(*Request) (any, error) { return credsFor("turn:a"), nil })
+	c.Relay.jitter = func(time.Duration) time.Duration { return 0 }
+	_, err := c.Relay.GetCredentials(context.Background(), WithMatch("m1"))
+	require.NoError(t, err)
+	ft.respond = func(*Request) (any, error) { return credsFor("turn:c"), nil }
+	_, err = c.Relay.GetCredentials(context.Background(), WithMatch("m1")) // a KeepFresh tick
+	require.NoError(t, err)
+	ev := RelayDrainingEvent{TurnURLs: []string{"turn:a"}, MoveBy: time.Now().Add(time.Minute)}
+
+	_, moved, err := c.Relay.Move(context.Background(), ev)
+
+	require.NoError(t, err)
+	assert.True(t, moved)
+	assert.Equal(t, "turn:a", ft.gotReq.Query.Get("move_from"))
+
+	_, moved, err = c.Relay.Move(context.Background(), ev)
+	require.NoError(t, err)
+	assert.False(t, moved, "the same notice after a move")
+}
+
+func TestRelayService_Move_should_use_the_newest_request_after_the_wait(t *testing.T) {
+	c, ft := moveClient(t, func(*Request) (any, error) { return credsFor("turn:a"), nil })
+	_, err := c.Relay.GetCredentials(context.Background(), WithMatch("m1"))
+	require.NoError(t, err)
+	c.Relay.after = func(time.Duration) <-chan time.Time {
+		ch := make(chan time.Time, 1)
+		go func() {
+			_, _ = c.Relay.GetCredentials(context.Background(), WithMatch("m2"))
+			ch <- time.Now()
+		}()
+		return ch
+	}
+
+	_, moved, err := c.Relay.Move(context.Background(), RelayDrainingEvent{TurnURLs: []string{"turn:a"}, MoveBy: time.Now().Add(time.Hour)})
+
+	require.NoError(t, err)
+	assert.True(t, moved)
+	assert.Equal(t, "m2", ft.gotReq.Query.Get("match_id"))
+}
+
+func TestRelayService_Move_should_forget_the_oldest_url_after_64(t *testing.T) {
+	c, ft := moveClient(t, func(*Request) (any, error) { return credsFor("turn:a"), nil })
+	_, err := c.Relay.GetCredentials(context.Background())
+	require.NoError(t, err)
+	for i := range 64 {
+		ft.respond = func(*Request) (any, error) { return credsFor(fmt.Sprintf("turn:n%d", i)), nil }
+		_, err = c.Relay.GetCredentials(context.Background())
+		require.NoError(t, err)
+	}
+
+	_, moved, err := c.Relay.Move(context.Background(), RelayDrainingEvent{TurnURLs: []string{"turn:a"}, MoveBy: time.Now().Add(time.Minute)})
+
+	require.NoError(t, err)
+	assert.False(t, moved)
 }

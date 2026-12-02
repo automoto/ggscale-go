@@ -56,7 +56,8 @@ type PartyInviteEvent struct {
 }
 
 // RelayDrainingEvent is the payload of EventRelayDraining. TurnURLs are the
-// URLs of the draining relay. MoveBy is when it stops taking sessions.
+// URLs of the draining relay. MoveBy is the time to move by; the relay stops
+// taking new sessions at once.
 type RelayDrainingEvent struct {
 	TurnURLs []string  `json:"turn_urls"`
 	MoveBy   time.Time `json:"move_by"`
