@@ -334,3 +334,38 @@ func TestRelayDrainingEvent_should_decode_from_a_message(t *testing.T) {
 	assert.Equal(t, []string{"turn:a", "turn:b"}, ev.TurnURLs)
 	assert.True(t, ev.MoveBy.Equal(time.Date(2026, 12, 1, 10, 10, 0, 0, time.UTC)))
 }
+
+func TestRelayService_Move_should_stop_when_cancelled_during_the_wait(t *testing.T) {
+	c, ft := moveClient(t, func(*Request) (any, error) { return credsFor("turn:a"), nil })
+	c.Relay.after = func(time.Duration) <-chan time.Time { return make(chan time.Time) }
+	_, err := c.Relay.GetCredentials(context.Background())
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(10*time.Millisecond, cancel)
+
+	_, moved, err := c.Relay.Move(ctx, RelayDrainingEvent{TurnURLs: []string{"turn:a"}, MoveBy: time.Now().Add(time.Hour)})
+
+	assert.ErrorIs(t, err, context.Canceled)
+	assert.False(t, moved)
+	assert.Equal(t, 1, ft.callCount)
+}
+
+func TestRelayService_should_not_repeat_move_from_on_a_later_request(t *testing.T) {
+	c, ft := moveClient(t, func(*Request) (any, error) { return credsFor("turn:a"), nil })
+	c.Relay.jitter = func(time.Duration) time.Duration { return 0 }
+	_, err := c.Relay.GetCredentials(context.Background(), WithMatch("m1"))
+	require.NoError(t, err)
+	_, moved, err := c.Relay.Move(context.Background(), RelayDrainingEvent{TurnURLs: []string{"turn:a"}, MoveBy: time.Now().Add(time.Minute)})
+	require.NoError(t, err)
+	require.True(t, moved)
+	assert.Equal(t, "turn:a", ft.gotReq.Query.Get("move_from"))
+
+	_, err = c.Relay.GetCredentials(context.Background(), WithMatch("m1"))
+	require.NoError(t, err)
+	assert.Empty(t, ft.gotReq.Query.Get("move_from"))
+
+	_, moved, err = c.Relay.Move(context.Background(), RelayDrainingEvent{TurnURLs: []string{"turn:a"}, MoveBy: time.Now().Add(time.Minute)})
+	require.NoError(t, err)
+	require.True(t, moved)
+	assert.Equal(t, "m1", ft.gotReq.Query.Get("match_id"))
+}

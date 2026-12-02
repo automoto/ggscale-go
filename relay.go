@@ -109,6 +109,7 @@ func (r *RelayService) GetCredentials(ctx context.Context, opts ...RelayOption) 
 	if err := r.c.callProtected(ctx, req, &creds); err != nil {
 		return nil, err
 	}
+	o.moveFrom = "" // a later request must not repeat it
 	r.mu.Lock()
 	r.last, r.lastOpts = &creds, o
 	r.mu.Unlock()
@@ -124,6 +125,9 @@ const relayMoveJitter = time.Minute
 // restart ICE with them. The request keeps the match and region of the last
 // request. When the event is for another relay, or there are no credentials
 // yet, it returns (nil, false, nil). A cancelled ctx returns ctx.Err().
+//
+// The server never picks a draining relay for any request, so later
+// GetCredentials and KeepFresh calls do not return the old relay.
 //
 // A matchmade session older than 24 hours has no match record, so the server
 // answers 403 to a request with a match id. Move then retries once without it.

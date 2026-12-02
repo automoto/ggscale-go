@@ -209,7 +209,7 @@ go func() {
 
 ### Move off a draining relay
 
-Games must handle the relay move (see README) to keep relayed sessions through relay deploys.
+Games must handle the relay move to keep relayed sessions through relay deploys.
 
 When a relay starts to drain, the server sends `relay.draining` to every open
 realtime socket. The payload lists the relay's TURN URLs and `move_by`, 10
@@ -229,7 +229,12 @@ if err == nil && msg.Type == ggscale.EventRelayDraining {
             cfg := pc.GetConfiguration()
             cfg.ICEServers = []webrtc.ICEServer{{URLs: creds.URLs, Username: creds.Username, Credential: creds.Password}}
             _ = pc.SetConfiguration(cfg)
-            _ = pc.RestartIce() // then send a restart offer through session signaling
+            offer, _ := pc.CreateOffer(&webrtc.OfferOptions{ICERestart: true})
+            gathered := webrtc.GatheringCompletePromise(pc) // no trickle ICE
+            _ = pc.SetLocalDescription(offer)
+            <-gathered
+            // Send pc.LocalDescription().SDP to the peer as ggscale.SignalKindRestartOffer
+            // with Signals.Send. The peer answers with ggscale.SignalKindRestartAnswer.
         }
     }
 }
