@@ -3,8 +3,11 @@ package ggscale
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"slices"
+	"sync"
 	"time"
 )
 
@@ -15,6 +18,16 @@ type RelayService struct {
 
 	// after replaces time.After in tests.
 	after func(time.Duration) <-chan time.Time
+
+	// last is the newest credentials and lastOpts the options that asked for
+	// them. Move reads both.
+	mu       sync.Mutex
+	last     *Credentials
+	lastOpts relayOptions
+
+	// jitter and now replace the random wait and time.Now in tests.
+	jitter func(max time.Duration) time.Duration
+	now    func() time.Time
 }
 
 // Credentials are TURN-REST credentials minted by the server. Pass them
@@ -35,8 +48,9 @@ type Credentials struct {
 type RelayOption func(*relayOptions)
 
 type relayOptions struct {
-	matchID string
-	region  string
+	matchID  string
+	region   string
+	moveFrom string
 }
 
 // WithMatch scopes the credential request to a match: the server verifies the
@@ -52,6 +66,12 @@ func WithMatch(matchID string) RelayOption {
 // returns relays from every region and sets Credentials.Region to "".
 func WithRegion(region string) RelayOption {
 	return func(o *relayOptions) { o.region = region }
+}
+
+// WithMoveFrom tells the server the caller is leaving the relay that serves
+// turnURL, so the new credentials list other relays. Move sets it for you.
+func WithMoveFrom(turnURL string) RelayOption {
+	return func(o *relayOptions) { o.moveFrom = turnURL }
 }
 
 // GetCredentials returns a fresh TURN credential pair scoped to the current
@@ -79,6 +99,9 @@ func (r *RelayService) GetCredentials(ctx context.Context, opts ...RelayOption) 
 	if o.region != "" {
 		query.Set("region", o.region)
 	}
+	if o.moveFrom != "" {
+		query.Set("move_from", o.moveFrom)
+	}
 	if len(query) > 0 {
 		req.Query = query
 	}
@@ -86,7 +109,72 @@ func (r *RelayService) GetCredentials(ctx context.Context, opts ...RelayOption) 
 	if err := r.c.callProtected(ctx, req, &creds); err != nil {
 		return nil, err
 	}
+	r.mu.Lock()
+	r.last, r.lastOpts = &creds, o
+	r.mu.Unlock()
 	return &creds, nil
+}
+
+const relayMoveJitter = time.Minute
+
+// Move handles a RelayDrainingEvent from the realtime socket. When the event
+// lists a relay in the last credentials, it waits a random time of up to a
+// minute (less when MoveBy is sooner) so players do not all move together, then
+// requests credentials that avoid that relay. It returns (creds, true, nil);
+// restart ICE with them. The request keeps the match and region of the last
+// request. When the event is for another relay, or there are no credentials
+// yet, it returns (nil, false, nil). A cancelled ctx returns ctx.Err().
+//
+// A matchmade session older than 24 hours has no match record, so the server
+// answers 403 to a request with a match id. Move then retries once without it.
+func (r *RelayService) Move(ctx context.Context, ev RelayDrainingEvent) (*Credentials, bool, error) {
+	r.mu.Lock()
+	last, o := r.last, r.lastOpts
+	r.mu.Unlock()
+	if last == nil {
+		return nil, false, nil
+	}
+	i := slices.IndexFunc(ev.TurnURLs, func(u string) bool { return slices.Contains(last.URLs, u) })
+	if i < 0 {
+		return nil, false, nil
+	}
+	o.moveFrom = ev.TurnURLs[i]
+
+	limit := max(min(relayMoveJitter, ev.MoveBy.Sub(r.clock())), 0)
+	jitter := rand.N(limit + 1) //nolint:gosec // spreads load, not a secret
+	if r.jitter != nil {
+		jitter = r.jitter(limit)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	if jitter > 0 {
+		select {
+		case <-ctx.Done():
+			return nil, false, ctx.Err()
+		case <-r.wait(jitter):
+		}
+	}
+
+	creds, err := r.GetCredentials(ctx, o.apply)
+	var apiErr *Error
+	if errors.As(err, &apiErr) && apiErr.Status == http.StatusForbidden && o.matchID != "" {
+		o.matchID = ""
+		creds, err = r.GetCredentials(ctx, o.apply)
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return creds, true, nil
+}
+
+func (o relayOptions) apply(dst *relayOptions) { *dst = o }
+
+func (r *RelayService) clock() time.Time {
+	if r.now != nil {
+		return r.now()
+	}
+	return time.Now()
 }
 
 const (

@@ -70,7 +70,7 @@ A runnable version of this lives in [`examples/quickstart/`](examples/quickstart
 | `Client.Matchmaker` | `CreateTicket`, `GetTicket`, `CancelTicket`, `WaitForMatch`, `ConnectP2P` |
 | `Client.Parties` | `Create`, `Current`, `Get`, `Update`, `Disband`, `Heartbeat`, `JoinByCode`, `Leave`, `SetReady`, `Kick`, `CreateCode`, `RevokeCode`, `InviteFriend`, `ListInvites`, `AcceptInvite`, `DeclineInvite`, `Queue`, `CancelQueue`, `Rematch`, `Watch`, `WaitForMatch` |
 | `Client.Fleets` | `ListServers` (`SendHeartbeat` is deprecated; use `Server.FleetHeartbeat`) |
-| `Client.Relay` | `GetCredentials` (`WithMatch`, `WithRegion`), `KeepFresh` |
+| `Client.Relay` | `GetCredentials` (`WithMatch`, `WithRegion`), `KeepFresh`, `Move` |
 | `Client.Realtime` | `CreateTicket` (one-time WebSocket ticket; browser builds use it for you) |
 | `Client.Server` | `VerifySession`, `FleetHeartbeat`, `SubmitScore`, `PlayerRemoteAddrs`, `StorageGet`, `StoragePut`, `StorageList`, `StorageAll` (server-tier, secret API key) |
 | `Client.Health` | `Get` |
@@ -206,6 +206,38 @@ go func() {
     }, ggscale.WithRegion("us-east"))
 }()
 ```
+
+### Move off a draining relay
+
+Games must handle the relay move (see README) to keep relayed sessions through relay deploys.
+
+When a relay starts to drain, the server sends `relay.draining` to every open
+realtime socket. The payload lists the relay's TURN URLs and `move_by`, 10
+minutes ahead. Keep the realtime socket open during a match, and pass the event
+to `Relay.Move`. It does nothing when your last credentials use another relay.
+Otherwise it waits a random time of up to a minute (less when `move_by` is
+sooner), then gets credentials from other relays with the same match and
+region. Then restart ICE:
+
+```go
+msg, err := rt.ReadMessage(ctx)
+if err == nil && msg.Type == ggscale.EventRelayDraining {
+    var ev ggscale.RelayDrainingEvent
+    if msg.DecodePayload(&ev) == nil {
+        creds, moved, err := client.Relay.Move(ctx, ev)
+        if err == nil && moved {
+            cfg := pc.GetConfiguration()
+            cfg.ICEServers = []webrtc.ICEServer{{URLs: creds.URLs, Username: creds.Username, Credential: creds.Password}}
+            _ = pc.SetConfiguration(cfg)
+            _ = pc.RestartIce() // then send a restart offer through session signaling
+        }
+    }
+}
+```
+
+If `Move` returns an error, retry with backoff before `move_by`. If you miss
+`move_by`, use the ICE restart below. A matchmade session older than 24 hours
+has no match record, so `Move` retries once without the match id.
 
 ### Recover from a relay restart (ICE restart)
 
