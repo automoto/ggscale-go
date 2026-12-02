@@ -70,7 +70,7 @@ A runnable version of this lives in [`examples/quickstart/`](examples/quickstart
 | `Client.Matchmaker` | `CreateTicket`, `GetTicket`, `CancelTicket`, `WaitForMatch`, `ConnectP2P` |
 | `Client.Parties` | `Create`, `Current`, `Get`, `Update`, `Disband`, `Heartbeat`, `JoinByCode`, `Leave`, `SetReady`, `Kick`, `CreateCode`, `RevokeCode`, `InviteFriend`, `ListInvites`, `AcceptInvite`, `DeclineInvite`, `Queue`, `CancelQueue`, `Rematch`, `Watch`, `WaitForMatch` |
 | `Client.Fleets` | `ListServers` (`SendHeartbeat` is deprecated; use `Server.FleetHeartbeat`) |
-| `Client.Relay` | `GetCredentials` (`WithMatch`, `WithRegion`), `KeepFresh` |
+| `Client.Relay` | `GetCredentials` (`WithMatch`, `WithRegion`), `KeepFresh`, `Move` |
 | `Client.Realtime` | `CreateTicket` (one-time WebSocket ticket; browser builds use it for you) |
 | `Client.Server` | `VerifySession`, `FleetHeartbeat`, `SubmitScore`, `PlayerRemoteAddrs`, `StorageGet`, `StoragePut`, `StorageList`, `StorageAll` (server-tier, secret API key) |
 | `Client.Health` | `Get` |
@@ -190,11 +190,16 @@ which region was served, or `""` when the URLs span regions. When no relay is
 available the server answers 503 with `Retry-After`, and the call is retried
 within the client's `RetryPolicy` and your context deadline.
 
-Keep credentials fresh for the whole session. The relay refuses an
-allocation refresh signed with an expired credential, so a session that keeps
-its first credentials loses its relay after about 10 minutes. `KeepFresh`
-fetches new credentials at 80% of each TTL and hands them to your callback,
-which updates the peer connection's ICE servers:
+With `WithMatch`, the server answers 403 when the match record is gone (24
+hours after the match). `Move` retries once without the match id, but
+`GetCredentials` does not retry, and `KeepFresh` returns the error. Check for
+`ggscale.ErrForbidden` and ask again without `WithMatch`, as the ICE restart
+sample below does.
+
+A relayed session keeps its relay for up to 24 hours (a server setting). Keep
+credentials fresh for the whole session anyway, so that an ICE restart has
+valid credentials. `KeepFresh` fetches new credentials at 80% of each TTL and
+hands them to your callback, which updates the peer connection's ICE servers:
 
 ```go
 go func() {
@@ -206,6 +211,57 @@ go func() {
     }, ggscale.WithRegion("us-east"))
 }()
 ```
+
+### Move off a draining relay
+
+Games must handle the relay move to keep relayed sessions through relay deploys.
+
+When a relay starts to drain, the server sends `relay.draining` to every open
+realtime socket. The payload lists the relay's TURN URLs and `move_by`, 10
+minutes ahead. Keep the realtime socket open during a match, and pass the event
+to `Relay.Move`. It does nothing when the relay is not in any credentials issued
+to this client (the SDK keeps the last 64 TURN URLs). Otherwise it waits a
+random time of up to a minute (less when `move_by` is sooner), then gets
+credentials from other relays with the same match and region. Then restart ICE. When no relayed session is live (for example, back in
+the lobby), skip `Move`.
+
+`Move` can block for up to a minute, and the realtime socket answers pings only
+while you read. Run `Move` and the restart in a goroutine, not on the read loop:
+
+```go
+msg, err := rt.ReadMessage(ctx)
+if err == nil && msg.Type == ggscale.EventRelayDraining {
+    var ev ggscale.RelayDrainingEvent
+    if msg.DecodePayload(&ev) == nil {
+        go func() {
+            creds, moved, err := client.Relay.Move(ctx, ev)
+            if err != nil || !moved {
+                return
+            }
+            cfg := pc.GetConfiguration()
+            cfg.ICEServers = []webrtc.ICEServer{{URLs: creds.URLs, Username: creds.Username, Credential: creds.Password}}
+            _ = pc.SetConfiguration(cfg)
+            if myID < peerID {
+                offer, _ := pc.CreateOffer(&webrtc.OfferOptions{ICERestart: true})
+                gathered := webrtc.GatheringCompletePromise(pc) // no trickle ICE
+                _ = pc.SetLocalDescription(offer)
+                <-gathered
+                // Send pc.LocalDescription().SDP to the peer as ggscale.SignalKindRestartOffer
+                // with Signals.Send.
+            }
+        }()
+    }
+}
+```
+
+Only the peer with the lower player ID sends the offer. The other peer answers
+with `ggscale.SignalKindRestartAnswer`, as in "Recover from a relay restart"
+below.
+
+If `Move` returns an error, retry with backoff before `move_by`. If you miss
+`move_by`, use the ICE restart below. A matchmade session older than 24 hours
+has no match record, so `Move` retries once without the match id.
+`GetCredentials` does not.
 
 ### Recover from a relay restart (ICE restart)
 
@@ -225,6 +281,16 @@ session's signals mailbox:
 4. Retry with backoff, at most 3 times, then report the peer as lost.
 5. Count signals: the mailbox allows 30 signals per minute per sender per
    session.
+
+For step 2 with a match id, ask again without it when the match record is gone:
+
+```go
+creds, err := client.Relay.GetCredentials(ctx, ggscale.WithMatch(matchID), ggscale.WithRegion("us-east"))
+if errors.Is(err, ggscale.ErrForbidden) {
+    // The match record is gone after 24 hours. Ask once without it.
+    creds, err = client.Relay.GetCredentials(ctx, ggscale.WithRegion("us-east"))
+}
+```
 
 `TestIntegration_E2E_RelayFailover` in `e2e_integration_test.go` runs this
 flow against two relays: it drains the one a match uses, and the peers recover
