@@ -148,7 +148,7 @@ func TestAuthService_Verify_returns_result(t *testing.T) {
 	}
 	svc := &AuthService{transport: ft, apiKey: "k"}
 
-	res, err := svc.Verify(context.Background(), "demo@example.com", "123456")
+	res, err := svc.Verify(context.Background(), "demo@example.com", "123456", "correct-horse-battery")
 	require.NoError(t, err)
 	assert.Equal(t, int64(7), res.PlayerID)
 	assert.True(t, res.Verified)
@@ -157,6 +157,7 @@ func TestAuthService_Verify_returns_result(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "demo@example.com", body.Email)
 	assert.Equal(t, "123456", body.Code)
+	assert.Equal(t, "correct-horse-battery", body.Password)
 }
 
 func TestAuthService_Refresh_rotates_token(t *testing.T) {

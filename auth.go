@@ -87,8 +87,9 @@ type deleteCancelRequest struct {
 }
 
 type verifyRequest struct {
-	Email string `json:"email"`
-	Code  string `json:"code"`
+	Email    string `json:"email"`
+	Code     string `json:"code"`
+	Password string `json:"password"`
 }
 
 type refreshRequest struct {
@@ -125,15 +126,17 @@ func (a *AuthService) Signup(ctx context.Context, email, password string) error 
 }
 
 // Verify completes email verification using the code mailed to the
-// player during signup.
-func (a *AuthService) Verify(ctx context.Context, email, code string) (*VerifyResult, error) {
+// player during signup or LinkEmail. password must be the one set in that
+// step: the server checks it, so an emailed code alone cannot verify a
+// password that someone else chose.
+func (a *AuthService) Verify(ctx context.Context, email, code, password string) (*VerifyResult, error) {
 	var res VerifyResult
 	err := a.transport.Call(ctx, &Request{
 		OperationID: "authVerify",
 		Method:      http.MethodPost,
 		Path:        "/v1/auth/verify",
 		APIKey:      a.apiKey,
-		Body:        verifyRequest{Email: email, Code: code},
+		Body:        verifyRequest{Email: email, Code: code, Password: password},
 	}, &res)
 	if err != nil {
 		return nil, err
