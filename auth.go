@@ -215,6 +215,9 @@ func (a *AuthService) RequestPasswordReset(ctx context.Context, email string) er
 }
 
 // ConfirmPasswordReset consumes a reset code and installs a new password.
+// For an email that is not verified yet, the code proves the email: a pending
+// signup becomes verified, and an email that another player set and did not
+// verify moves to a new player with this password.
 func (a *AuthService) ConfirmPasswordReset(ctx context.Context, email, code, newPassword string) error {
 	return a.transport.Call(ctx, &Request{
 		OperationID: "confirmPasswordReset",
@@ -228,7 +231,9 @@ func (a *AuthService) ConfirmPasswordReset(ctx context.Context, email, code, new
 }
 
 // LinkEmail upgrades the current player to email/password sign-in without
-// changing its player ID or data.
+// changing its player ID or data. Finish with Verify, the code and this
+// password. The server answers 409 for a player that already has an email, a
+// password or a linked account.
 func (a *AuthService) LinkEmail(ctx context.Context, email, password string) error {
 	return a.c.callProtected(ctx, &Request{
 		OperationID: "linkEmail",
