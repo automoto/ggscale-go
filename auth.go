@@ -87,8 +87,9 @@ type deleteCancelRequest struct {
 }
 
 type verifyRequest struct {
-	Email string `json:"email"`
-	Code  string `json:"code"`
+	Email    string `json:"email"`
+	Code     string `json:"code"`
+	Password string `json:"password"`
 }
 
 type refreshRequest struct {
@@ -112,8 +113,8 @@ func (r *sessionResponse) toSession() *Session {
 }
 
 // Signup registers a new player. The server sends a verification
-// email and returns 202; call Verify with the code from the email
-// before the player can log in.
+// email and returns 202; call Verify with the code from the email and
+// the password before the player can log in.
 func (a *AuthService) Signup(ctx context.Context, email, password string) error {
 	return a.transport.Call(ctx, &Request{
 		OperationID: "authSignup",
@@ -124,16 +125,19 @@ func (a *AuthService) Signup(ctx context.Context, email, password string) error 
 	}, nil)
 }
 
-// Verify completes email verification using the code mailed to the
-// player during signup.
-func (a *AuthService) Verify(ctx context.Context, email, code string) (*VerifyResult, error) {
+// Verify completes email verification with the code mailed to the player.
+// After Signup, password becomes the player's password, whatever Signup
+// sent. After LinkEmail or a profile email change, it must be the password
+// the player already has. A wrong password gets the same 400 as a wrong
+// code and spends an attempt.
+func (a *AuthService) Verify(ctx context.Context, email, code, password string) (*VerifyResult, error) {
 	var res VerifyResult
 	err := a.transport.Call(ctx, &Request{
 		OperationID: "authVerify",
 		Method:      http.MethodPost,
 		Path:        "/v1/auth/verify",
 		APIKey:      a.apiKey,
-		Body:        verifyRequest{Email: email, Code: code},
+		Body:        verifyRequest{Email: email, Code: code, Password: password},
 	}, &res)
 	if err != nil {
 		return nil, err
@@ -211,6 +215,9 @@ func (a *AuthService) RequestPasswordReset(ctx context.Context, email string) er
 }
 
 // ConfirmPasswordReset consumes a reset code and installs a new password.
+// For an email that is not verified yet, the code proves the email: a pending
+// signup becomes verified, and an email that another player set and did not
+// verify moves to a new player with this password.
 func (a *AuthService) ConfirmPasswordReset(ctx context.Context, email, code, newPassword string) error {
 	return a.transport.Call(ctx, &Request{
 		OperationID: "confirmPasswordReset",
@@ -224,7 +231,9 @@ func (a *AuthService) ConfirmPasswordReset(ctx context.Context, email, code, new
 }
 
 // LinkEmail upgrades the current player to email/password sign-in without
-// changing its player ID or data.
+// changing its player ID or data. Finish with Verify, the code and this
+// password. The server answers 409 for a player that already has an email, a
+// password or a linked account.
 func (a *AuthService) LinkEmail(ctx context.Context, email, password string) error {
 	return a.c.callProtected(ctx, &Request{
 		OperationID: "linkEmail",

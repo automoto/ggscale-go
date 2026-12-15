@@ -53,8 +53,9 @@ func (p *ProfileService) Get(ctx context.Context) (*Profile, error) {
 
 // Update applies a patch to the profile. Setting Email triggers a
 // verification round-trip server-side (clears EmailVerifiedAt and
-// mails a fresh verification token). The server returns 202; this
-// method returns nil on success.
+// mails a fresh verification code; finish with Auth.Verify and the
+// player's current password). The server returns 202; this method
+// returns nil on success.
 func (p *ProfileService) Update(ctx context.Context, patch ProfilePatch) error {
 	return p.c.callProtected(ctx, &Request{
 		OperationID: "patchProfile",
