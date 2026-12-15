@@ -292,10 +292,11 @@ func (c *Client) callProtected(ctx context.Context, req *Request, out any) error
 		return err
 	}
 
-	if err := c.attachSession(req); err != nil {
+	player, err := c.attachSession(req)
+	if err != nil {
 		return err
 	}
-	err := c.transport.Call(ctx, req, out)
+	err = c.transport.Call(ctx, req, out)
 	if err == nil {
 		return nil
 	}
@@ -309,21 +310,29 @@ func (c *Client) callProtected(ctx context.Context, req *Request, out any) error
 	if rerr := c.refreshAfterUnauthorized(ctx, req.SessionToken); rerr != nil {
 		return err // surface the original 401
 	}
-	if err := c.attachSession(req); err != nil {
+	// The retry must run as the same player. If another player signed in on
+	// this client meanwhile, the first 401 goes back to the caller.
+	retryPlayer, aerr := c.attachSession(req)
+	if aerr != nil {
+		return aerr
+	}
+	if player != 0 && retryPlayer != player {
 		return err
 	}
 	return c.transport.Call(ctx, req, out)
 }
 
-func (c *Client) attachSession(req *Request) error {
+// attachSession puts the session token on req and returns the player of that
+// session (0 when the caller set a session with no player ID).
+func (c *Client) attachSession(req *Request) (int64, error) {
 	c.sessionMu.RLock()
 	defer c.sessionMu.RUnlock()
 	if c.session == nil {
-		return errors.New("ggscale: no session — call Login or SetSession first")
+		return 0, errors.New("ggscale: no session — call Login or SetSession first")
 	}
 	req.APIKey = c.apiKey
 	req.SessionToken = c.session.AccessToken
-	return nil
+	return c.session.PlayerID, nil
 }
 
 // refreshIfNeeded fires a refresh when the session is inside the
