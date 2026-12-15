@@ -162,6 +162,25 @@ func TestAuthService_Verify_returns_result(t *testing.T) {
 	assert.JSONEq(t, `{"email":"demo@example.com","code":"123456","password":"correct-horse-battery"}`, string(raw))
 }
 
+func TestAuthService_Verify_sends_the_session_token_only_when_signed_in(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Header.Get("X-Session-Token"))
+		_, _ = w.Write([]byte(`{"player_id":7,"verified":true}`))
+	}))
+	defer srv.Close()
+	c, err := NewClient(Options{APIKey: "k", BaseURL: srv.URL})
+	require.NoError(t, err)
+
+	_, err = c.Auth.Verify(context.Background(), "demo@example.com", "123456", "correct-horse-battery")
+	require.NoError(t, err)
+	c.SetSession(liveSession())
+	_, err = c.Auth.Verify(context.Background(), "demo@example.com", "123456", "correct-horse-battery")
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"", "test-jwt"}, got)
+}
+
 func TestAuthService_Refresh_rotates_token(t *testing.T) {
 	ft := &fakeTransport{
 		respond: func(*Request) (any, error) {
