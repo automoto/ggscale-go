@@ -228,9 +228,8 @@ func (a *AuthService) RequestPasswordReset(ctx context.Context, email string) er
 }
 
 // ConfirmPasswordReset consumes a reset code and installs a new password.
-// For an email that is not verified yet, the code proves the email: a pending
-// signup becomes verified, and an email that another player set and did not
-// verify moves to a new player with this password.
+// A reset works only for a verified email; a person whose signup is not
+// verified yet signs up again.
 func (a *AuthService) ConfirmPasswordReset(ctx context.Context, email, code, newPassword string) error {
 	return a.transport.Call(ctx, &Request{
 		OperationID: "confirmPasswordReset",
