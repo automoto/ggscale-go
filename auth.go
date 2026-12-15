@@ -126,19 +126,32 @@ func (a *AuthService) Signup(ctx context.Context, email, password string) error 
 }
 
 // Verify completes email verification with the code mailed to the player.
-// After Signup, password becomes the player's password, whatever Signup
-// sent. After LinkEmail or a profile email change, it must be the password
-// the player already has. A wrong password gets the same 400 as a wrong
-// code and spends an attempt.
+//
+// With no session on the client it finishes a Signup: the server creates the
+// player, and password becomes its password, whatever Signup sent.
+//
+// With a session it puts the email on the signed-in player (after LinkEmail
+// or a profile email change) and sends the session token. A player that has
+// a password must pass its current password; a player with no password gets
+// this one. To create a separate player while signed in, clear the session
+// first.
+//
+// A wrong password gets the same 400 as a wrong code and spends an attempt.
 func (a *AuthService) Verify(ctx context.Context, email, code, password string) (*VerifyResult, error) {
 	var res VerifyResult
-	err := a.transport.Call(ctx, &Request{
+	req := &Request{
 		OperationID: "authVerify",
 		Method:      http.MethodPost,
 		Path:        "/v1/auth/verify",
 		APIKey:      a.apiKey,
 		Body:        verifyRequest{Email: email, Code: code, Password: password},
-	}, &res)
+	}
+	var err error
+	if a.c != nil && a.c.Session() != nil {
+		err = a.c.callProtected(ctx, req, &res)
+	} else {
+		err = a.transport.Call(ctx, req, &res)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -215,9 +228,8 @@ func (a *AuthService) RequestPasswordReset(ctx context.Context, email string) er
 }
 
 // ConfirmPasswordReset consumes a reset code and installs a new password.
-// For an email that is not verified yet, the code proves the email: a pending
-// signup becomes verified, and an email that another player set and did not
-// verify moves to a new player with this password.
+// A reset works only for a verified email; a person whose signup is not
+// verified yet signs up again.
 func (a *AuthService) ConfirmPasswordReset(ctx context.Context, email, code, newPassword string) error {
 	return a.transport.Call(ctx, &Request{
 		OperationID: "confirmPasswordReset",

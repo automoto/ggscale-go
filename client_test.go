@@ -251,6 +251,26 @@ func TestClient_reactive_refresh_on_401(t *testing.T) {
 	assert.Equal(t, int64(2), dt.callsTo("/v1/protected"), "request retried once")
 }
 
+// A 401 retry must not run the call as a different player that signed in on
+// the client meanwhile.
+func TestClient_401_retry_should_not_run_as_a_different_player(t *testing.T) {
+	dt := newDispatchTransport()
+	var c *Client
+	dt.on("/v1/protected", func(*Request) (int, any) {
+		c.SetSession(&Session{AccessToken: "other.jwt", RefreshToken: "rt2", PlayerID: 2, ExpiresAt: time.Now().Add(time.Hour)})
+		return 401, "unauthorized"
+	})
+	c, _ = NewClient(Options{APIKey: "k", Transport: dt})
+	c.SetSession(&Session{AccessToken: "stale.jwt", RefreshToken: "rt", PlayerID: 1, ExpiresAt: time.Now().Add(time.Hour)})
+
+	err := c.callProtected(context.Background(), &Request{Method: "GET", Path: "/v1/protected"}, &map[string]any{})
+
+	var sdkErr *Error
+	require.ErrorAs(t, err, &sdkErr)
+	assert.Equal(t, http.StatusUnauthorized, sdkErr.Status)
+	assert.Equal(t, int64(1), dt.callsTo("/v1/protected"), "no retry as the other player")
+}
+
 func TestClient_second_401_after_refresh_surfaces_to_caller(t *testing.T) {
 	dt := newDispatchTransport()
 	dt.on("/v1/auth/refresh", func(*Request) (int, any) {
