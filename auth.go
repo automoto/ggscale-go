@@ -92,9 +92,27 @@ type deleteCancelRequest struct {
 }
 
 type verifyRequest struct {
-	Email    string `json:"email"`
-	Code     string `json:"code"`
-	Password string `json:"password"`
+	Email       string `json:"email"`
+	Code        string `json:"code"`
+	Password    string `json:"password"`
+	SteamTicket string `json:"steam_ticket,omitempty"`
+	CustomToken string `json:"custom_token,omitempty"`
+}
+
+// VerifyOption adds a proof of the signed-in player's identity to Verify.
+type VerifyOption func(*verifyRequest)
+
+// WithSteamTicket sends a fresh Steam session ticket (hex). The server needs
+// it when the signed-in player signs in with Steam and has no password.
+func WithSteamTicket(ticket string) VerifyOption {
+	return func(r *verifyRequest) { r.SteamTicket = ticket }
+}
+
+// WithCustomToken sends a fresh custom token for the signed-in player. The
+// server needs it when that player signs in with a custom token and has no
+// password.
+func WithCustomToken(token string) VerifyOption {
+	return func(r *verifyRequest) { r.CustomToken = token }
 }
 
 type refreshRequest struct {
@@ -141,15 +159,23 @@ func (a *AuthService) Signup(ctx context.Context, email, password string) error 
 // this one. To create a separate player while signed in, clear the session
 // first.
 //
+// A signed-in player that signs in with Steam or a custom token and has no
+// password must prove that identity again: pass WithSteamTicket or
+// WithCustomToken (400 when absent, 403 when it is for a different player).
+//
 // A wrong password gets the same 400 as a wrong code and spends an attempt.
-func (a *AuthService) Verify(ctx context.Context, email, code, password string) (*VerifyResult, error) {
+func (a *AuthService) Verify(ctx context.Context, email, code, password string, opts ...VerifyOption) (*VerifyResult, error) {
 	var res VerifyResult
+	body := verifyRequest{Email: email, Code: code, Password: password}
+	for _, opt := range opts {
+		opt(&body)
+	}
 	req := &Request{
 		OperationID: "authVerify",
 		Method:      http.MethodPost,
 		Path:        "/v1/auth/verify",
 		APIKey:      a.apiKey,
-		Body:        verifyRequest{Email: email, Code: code, Password: password},
+		Body:        body,
 	}
 	var err error
 	if a.c != nil && a.c.Session() != nil {

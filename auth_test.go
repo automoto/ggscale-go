@@ -181,6 +181,27 @@ func TestAuthService_Verify_sends_the_session_token_only_when_signed_in(t *testi
 	assert.Equal(t, []string{"", "test-jwt"}, got)
 }
 
+func TestAuthService_Verify_sends_the_identity_proof(t *testing.T) {
+	ft := &fakeTransport{
+		respond: func(*Request) (any, error) {
+			return map[string]any{"player_id": int64(7), "verified": true}, nil
+		},
+	}
+	svc := &AuthService{transport: ft, apiKey: "k"}
+
+	_, err := svc.Verify(context.Background(), "demo@example.com", "123456", "pw-12345", WithSteamTicket("14000000abcd"))
+	require.NoError(t, err)
+	steam, err := json.Marshal(ft.gotReq.Body)
+	require.NoError(t, err)
+	_, err = svc.Verify(context.Background(), "demo@example.com", "123456", "pw-12345", WithCustomToken("a.b.c"))
+	require.NoError(t, err)
+	custom, err := json.Marshal(ft.gotReq.Body)
+	require.NoError(t, err)
+
+	assert.JSONEq(t, `{"email":"demo@example.com","code":"123456","password":"pw-12345","steam_ticket":"14000000abcd"}`, string(steam))
+	assert.JSONEq(t, `{"email":"demo@example.com","code":"123456","password":"pw-12345","custom_token":"a.b.c"}`, string(custom))
+}
+
 func TestAuthService_Refresh_rotates_token(t *testing.T) {
 	ft := &fakeTransport{
 		respond: func(*Request) (any, error) {
