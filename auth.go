@@ -61,6 +61,11 @@ type steamAuthRequest struct {
 	Ticket string `json:"ticket"`
 }
 
+type linkSteamRequest struct {
+	Ticket   string `json:"ticket"`
+	Password string `json:"password,omitempty"`
+}
+
 type linkEmailRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
@@ -256,13 +261,16 @@ func (a *AuthService) LinkEmail(ctx context.Context, email, password string) err
 }
 
 // LinkSteam attaches a verified Steam session-ticket identity to the current
-// player without changing its player ID or data.
-func (a *AuthService) LinkSteam(ctx context.Context, ticket string) error {
+// player without changing its player ID or data. A player that has a
+// password must pass it as password (400 when empty, 403 when wrong); pass ""
+// for a player with no password. The server answers 409 for a player that
+// has an email or a linked account and no password.
+func (a *AuthService) LinkSteam(ctx context.Context, ticket, password string) error {
 	return a.c.callProtected(ctx, &Request{
 		OperationID: "linkSteam",
 		Method:      http.MethodPost,
 		Path:        "/v1/auth/link/steam",
-		Body:        steamAuthRequest{Ticket: ticket},
+		Body:        linkSteamRequest{Ticket: ticket, Password: password},
 	}, nil)
 }
 
