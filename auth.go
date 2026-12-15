@@ -113,8 +113,8 @@ func (r *sessionResponse) toSession() *Session {
 }
 
 // Signup registers a new player. The server sends a verification
-// email and returns 202; call Verify with the code from the email
-// before the player can log in.
+// email and returns 202; call Verify with the code from the email and
+// the password before the player can log in.
 func (a *AuthService) Signup(ctx context.Context, email, password string) error {
 	return a.transport.Call(ctx, &Request{
 		OperationID: "authSignup",
@@ -125,10 +125,11 @@ func (a *AuthService) Signup(ctx context.Context, email, password string) error 
 	}, nil)
 }
 
-// Verify completes email verification using the code mailed to the
-// player during signup or LinkEmail. password must be the one set in that
-// step: the server checks it, so an emailed code alone cannot verify a
-// password that someone else chose.
+// Verify completes email verification with the code mailed to the player.
+// After Signup, password becomes the player's password, whatever Signup
+// sent. After LinkEmail or a profile email change, it must be the password
+// the player already has. A wrong password gets the same 400 as a wrong
+// code and spends an attempt.
 func (a *AuthService) Verify(ctx context.Context, email, code, password string) (*VerifyResult, error) {
 	var res VerifyResult
 	err := a.transport.Call(ctx, &Request{
