@@ -61,6 +61,11 @@ type steamAuthRequest struct {
 	Ticket string `json:"ticket"`
 }
 
+type linkSteamRequest struct {
+	Ticket   string `json:"ticket"`
+	Password string `json:"password,omitempty"`
+}
+
 type linkEmailRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
@@ -87,9 +92,27 @@ type deleteCancelRequest struct {
 }
 
 type verifyRequest struct {
-	Email    string `json:"email"`
-	Code     string `json:"code"`
-	Password string `json:"password"`
+	Email       string `json:"email"`
+	Code        string `json:"code"`
+	Password    string `json:"password"`
+	SteamTicket string `json:"steam_ticket,omitempty"`
+	CustomToken string `json:"custom_token,omitempty"`
+}
+
+// VerifyOption adds a proof of the signed-in player's identity to Verify.
+type VerifyOption func(*verifyRequest)
+
+// WithSteamTicket sends a fresh Steam session ticket (hex). The server needs
+// it when the signed-in player signs in with Steam and has no password.
+func WithSteamTicket(ticket string) VerifyOption {
+	return func(r *verifyRequest) { r.SteamTicket = ticket }
+}
+
+// WithCustomToken sends a fresh custom token for the signed-in player. The
+// server needs it when that player signs in with a custom token and has no
+// password.
+func WithCustomToken(token string) VerifyOption {
+	return func(r *verifyRequest) { r.CustomToken = token }
 }
 
 type refreshRequest struct {
@@ -136,15 +159,23 @@ func (a *AuthService) Signup(ctx context.Context, email, password string) error 
 // this one. To create a separate player while signed in, clear the session
 // first.
 //
+// A signed-in player that signs in with Steam or a custom token and has no
+// password must prove that identity again: pass WithSteamTicket or
+// WithCustomToken (400 when absent, 403 when it is for a different player).
+//
 // A wrong password gets the same 400 as a wrong code and spends an attempt.
-func (a *AuthService) Verify(ctx context.Context, email, code, password string) (*VerifyResult, error) {
+func (a *AuthService) Verify(ctx context.Context, email, code, password string, opts ...VerifyOption) (*VerifyResult, error) {
 	var res VerifyResult
+	body := verifyRequest{Email: email, Code: code, Password: password}
+	for _, opt := range opts {
+		opt(&body)
+	}
 	req := &Request{
 		OperationID: "authVerify",
 		Method:      http.MethodPost,
 		Path:        "/v1/auth/verify",
 		APIKey:      a.apiKey,
-		Body:        verifyRequest{Email: email, Code: code, Password: password},
+		Body:        body,
 	}
 	var err error
 	if a.c != nil && a.c.Session() != nil {
@@ -256,13 +287,16 @@ func (a *AuthService) LinkEmail(ctx context.Context, email, password string) err
 }
 
 // LinkSteam attaches a verified Steam session-ticket identity to the current
-// player without changing its player ID or data.
-func (a *AuthService) LinkSteam(ctx context.Context, ticket string) error {
+// player without changing its player ID or data. A player that has a
+// password must pass it as password (400 when empty, 403 when wrong); pass ""
+// for a player with no password. The server answers 409 for a player that
+// has an email or a linked account and no password.
+func (a *AuthService) LinkSteam(ctx context.Context, ticket, password string) error {
 	return a.c.callProtected(ctx, &Request{
 		OperationID: "linkSteam",
 		Method:      http.MethodPost,
 		Path:        "/v1/auth/link/steam",
-		Body:        steamAuthRequest{Ticket: ticket},
+		Body:        linkSteamRequest{Ticket: ticket, Password: password},
 	}, nil)
 }
 
