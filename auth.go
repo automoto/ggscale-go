@@ -254,8 +254,8 @@ func (a *AuthService) ResendVerification(ctx context.Context, email string) erro
 
 // RequestPasswordReset emails a reset code. The answer does not show whether
 // the address exists. A player with no password gets a code only when an
-// invite made it, so the reset gives that player its first password. A player
-// that signs in with Steam or a custom token gets no code.
+// invite made it, so the reset gives that player its first password. A Steam
+// or custom-token player with no password gets no code.
 func (a *AuthService) RequestPasswordReset(ctx context.Context, email string) error {
 	return a.transport.Call(ctx, &Request{
 		OperationID: "requestPasswordReset",
