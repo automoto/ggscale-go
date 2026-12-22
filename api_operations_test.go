@@ -54,6 +54,7 @@ func TestAPIAuthenticationAndAccountLifecycleOperations(t *testing.T) {
 	assert.JSONEq(t, `{"ticket":"14000000048bcd42aabbccdd","password":"password"}`, string(raw))
 	require.NoError(t, c.Auth.ChangePassword(ctx, "old-password", "new-password"))
 	assert.Equal(t, "changePassword", ft.gotReq.OperationID)
+	c.SetSession(liveSession())
 	require.NoError(t, c.Auth.Disable(ctx, "new-password"))
 	assert.Equal(t, "disablePlayer", ft.gotReq.OperationID)
 	assert.Nil(t, c.Session())

@@ -37,7 +37,8 @@ type Friend struct {
 	AccountID string `json:"account_id"`
 	PlayerID  *int64 `json:"player_id,omitempty"`
 	Status    string `json:"status"`
-	// Email is set only for accepted friends.
+	// Email is set only for an accepted friend whose player account has a
+	// linked player in this project that is not disabled.
 	Email       *string         `json:"email,omitempty"`
 	DisplayName *string         `json:"display_name,omitempty"`
 	Presence    *FriendPresence `json:"presence,omitempty"`
