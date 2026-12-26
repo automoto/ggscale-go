@@ -114,7 +114,7 @@ func (s *StorageService) Put(ctx context.Context, key string, value any, opts ..
 	return &obj, nil
 }
 
-// Delete soft-deletes the object at key. A subsequent Get returns
+// Delete removes the object at key. A subsequent Get returns
 // ErrNotFound.
 func (s *StorageService) Delete(ctx context.Context, key string) error {
 	return s.c.callProtected(ctx, &Request{

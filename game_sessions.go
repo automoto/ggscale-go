@@ -166,9 +166,12 @@ func (g *GameSessionsService) Join(ctx context.Context, sessionID string, addr G
 }
 
 // Heartbeat marks the calling player live in the session and returns
-// the current roster with stale peers pruned. qos optionally updates
-// the caller's connection-quality blob; pass nil to leave the stored
-// value untouched. Call roughly every 30 seconds while in the session.
+// the active peers. qos optionally updates the caller's
+// connection-quality blob; pass nil to leave the stored value untouched.
+//
+// Call it every 10 seconds or less while in the session. A peer with no
+// heartbeat for 30 seconds is not active, and another player can take
+// its place. Heartbeat then returns ErrConflict (session is full).
 func (g *GameSessionsService) Heartbeat(ctx context.Context, sessionID string, qos json.RawMessage) ([]GameSessionPeer, error) {
 	body := gameSessionHeartbeatBody{}
 	if qos != nil {
