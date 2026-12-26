@@ -423,7 +423,7 @@ func (a *EmailPasswordAuth) Authenticate(ctx context.Context) (*Session, error) 
 }
 
 // CustomTokenAuth authenticates via POST /v1/auth/custom-token. The
-// supplied token is an HS256-signed JWT minted by the tenant carrying
+// supplied token is an EdDSA or RS256 JWT that your backend signs, with
 // an external_id claim; ggscale verifies it and issues its own session.
 type CustomTokenAuth struct {
 	transport Transport

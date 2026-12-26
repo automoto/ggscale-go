@@ -74,8 +74,8 @@ func TestIntegration_E2E_RelayMatch(t *testing.T) {
 }
 
 // TestIntegration_E2E_RelayFailover drains the relay a match uses and
-// recovers the session on the region's other relay with the README's ICE
-// restart recipe: fresh credentials (they list only relays that take new
+// recovers the session on the region's other relay with the ICE
+// restart recipe of the wiki: fresh credentials (they list only relays that take new
 // sessions), then restart_offer from the peer with the lower player ID and
 // restart_answer from the other.
 func TestIntegration_E2E_RelayFailover(t *testing.T) {
