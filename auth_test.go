@@ -270,6 +270,26 @@ func TestAuthService_Logout_different_token_keeps_installed_session(t *testing.T
 	assert.Equal(t, "current", c.Session().RefreshToken)
 }
 
+func TestAuthService_ChangePassword_clears_revoked_session(t *testing.T) {
+	ft := &fakeTransport{respond: func(*Request) (any, error) { return nil, nil }}
+	c := newClientWithFake(t, ft)
+
+	require.NoError(t, c.Auth.ChangePassword(context.Background(), "old-password", "new-password"))
+	assert.Nil(t, c.Session(), "the server ended every session, also this one")
+}
+
+func TestAuthService_ChangePassword_keeps_session_on_error(t *testing.T) {
+	ft := &fakeTransport{
+		respond: func(*Request) (any, error) {
+			return nil, &Error{Status: http.StatusForbidden}
+		},
+	}
+	c := newClientWithFake(t, ft)
+
+	require.Error(t, c.Auth.ChangePassword(context.Background(), "wrong-password", "new-password"))
+	assert.NotNil(t, c.Session())
+}
+
 func TestAuthService_RequestDelete_returns_purge_schedule(t *testing.T) {
 	requested := time.Date(2026, 8, 23, 10, 0, 0, 0, time.UTC)
 	purge := requested.AddDate(0, 0, 30)

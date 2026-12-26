@@ -164,6 +164,11 @@ func (a *AuthService) Signup(ctx context.Context, email, password string) error 
 // WithCustomToken (400 when absent, 403 when it is for a different player).
 //
 // A wrong password gets the same 400 as a wrong code and spends an attempt.
+//
+// When no player account has the address, the server makes one and links the
+// player to it. When a player account has it already, the player gets no
+// link: an invite from the studio links it. When that player account is
+// banned in the tenant, Verify fails with 403 and changes nothing.
 func (a *AuthService) Verify(ctx context.Context, email, code, password string, opts ...VerifyOption) (*VerifyResult, error) {
 	var res VerifyResult
 	body := verifyRequest{Email: email, Code: code, Password: password}
@@ -206,7 +211,10 @@ func (a *AuthService) Refresh(ctx context.Context, refreshToken string) (*Sessio
 	return resp.toSession(), nil
 }
 
-// Logout revokes the given refresh token.
+// Logout ends the session of the given refresh token. When the token is the
+// client's own, Logout also clears the local session. Send the newest refresh
+// token only: the server treats a token that a refresh already replaced as
+// stolen and ends every session of the player in the game, this client's too.
 func (a *AuthService) Logout(ctx context.Context, refreshToken string) error {
 	err := a.transport.Call(ctx, &Request{
 		OperationID: "authLogout",
@@ -244,8 +252,10 @@ func (a *AuthService) ResendVerification(ctx context.Context, email string) erro
 	}, nil)
 }
 
-// RequestPasswordReset emails a reset code. The endpoint deliberately does
-// not reveal whether the address exists.
+// RequestPasswordReset emails a reset code. The answer does not show whether
+// the address exists. A player with no password gets a code only when an
+// invite made it, so the reset gives that player its first password. A Steam
+// or custom-token player with no password gets no code.
 func (a *AuthService) RequestPasswordReset(ctx context.Context, email string) error {
 	return a.transport.Call(ctx, &Request{
 		OperationID: "requestPasswordReset",
@@ -258,9 +268,9 @@ func (a *AuthService) RequestPasswordReset(ctx context.Context, email string) er
 	}, nil)
 }
 
-// ConfirmPasswordReset consumes a reset code and installs a new password.
-// A reset works only for a verified email; a person whose signup is not
-// verified yet signs up again.
+// ConfirmPasswordReset uses the reset code to set a new password, and the
+// server ends every session of the player. A reset works only for a verified
+// email; a person whose signup is not verified yet signs up again.
 func (a *AuthService) ConfirmPasswordReset(ctx context.Context, email, code, newPassword string) error {
 	return a.transport.Call(ctx, &Request{
 		OperationID: "confirmPasswordReset",
@@ -300,10 +310,11 @@ func (a *AuthService) LinkSteam(ctx context.Context, ticket, password string) er
 	}, nil)
 }
 
-// ChangePassword changes the current player's password and revokes all
-// refresh tokens. The current access token remains valid until it expires.
+// ChangePassword changes the current player's password. The server then ends
+// every session of the player, this one too, so ChangePassword clears the
+// local session. Sign in again with the new password.
 func (a *AuthService) ChangePassword(ctx context.Context, currentPassword, newPassword string) error {
-	return a.c.callProtected(ctx, &Request{
+	err := a.c.callProtected(ctx, &Request{
 		OperationID: "changePassword",
 		Method:      http.MethodPost,
 		Path:        "/v1/auth/password",
@@ -311,6 +322,11 @@ func (a *AuthService) ChangePassword(ctx context.Context, currentPassword, newPa
 			CurrentPassword: currentPassword, NewPassword: newPassword,
 		},
 	}, nil)
+	if err != nil {
+		return err
+	}
+	a.c.SetSession(nil)
+	return nil
 }
 
 // Disable deactivates the current player and clears the local session after
@@ -341,7 +357,7 @@ type PendingDelete struct {
 
 // RequestDelete schedules permanent deletion of the current player's data in
 // this project and clears the local session after the server revokes it. Data
-// in other projects and the global account are untouched. Password may be
+// in other projects and the player account are untouched. Password may be
 // empty for anonymous players. Players with credentials can call CancelDelete
 // until the purge runs; anonymous players cancel through a linked account or
 // the project's support.
