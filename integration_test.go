@@ -567,7 +567,8 @@ func TestIntegration_Relay_Credentials(t *testing.T) {
 	assert.NotEmpty(t, creds.Password)
 	assert.Positive(t, creds.TTL)
 	assert.Equal(t, "ggscale", creds.Realm)
-	assert.ElementsMatch(t, []string{itTURNURL, itTURNURL2}, creds.URLs)
+	require.Len(t, creds.URLs, 1, "credentials list one relay")
+	assert.Contains(t, []string{itTURNURL, itTURNURL2}, creds.URLs[0])
 	assert.Equal(t, []string{itSTUNURL}, creds.STUNURLs)
 }
 

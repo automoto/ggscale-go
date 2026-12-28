@@ -22,6 +22,9 @@ type StorageService struct {
 //
 // List does not return values — it returns lightweight
 // StorageObjectMetadata. Call Get on a key to read its value.
+//
+// Version changes on each write. Give it back to IfMatch and do not calculate
+// with it: a new object does not start at 1.
 type Object struct {
 	Key       string          `json:"key"`
 	Value     json.RawMessage `json:"value"`

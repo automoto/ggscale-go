@@ -13,8 +13,9 @@ import (
 // Reach it via Client.Parties.
 //
 // Most writes take the party version you last saw. A stale version returns
-// an error matching ErrStaleVersion: read the party again and retry. Only the
-// leader can update, disband, kick, invite, create or revoke codes, queue,
+// an error matching ErrStaleVersion: read the party again and retry. Servers
+// from v0.11.6 on do not check the version for Heartbeat, Leave, Kick and
+// Disband. Only the leader can update, disband, kick, invite, create or revoke codes, queue,
 // cancel the queue, and rematch; other members get ErrForbidden.
 type PartiesService struct {
 	c *Client
@@ -320,7 +321,8 @@ func (p *PartiesService) RevokeCode(ctx context.Context, id, version, codeID int
 }
 
 // InviteFriend invites an accepted friend. Leader only. A re-invite of a
-// pending invite only refreshes its expiry and sends no new event.
+// pending invite only refreshes its expiry and sends no new event. An invite
+// to a member of the party returns ErrConflict.
 func (p *PartiesService) InviteFriend(ctx context.Context, id, version, playerID int64) (*PartyInvite, error) {
 	var out PartyInvite
 	err := p.c.callProtected(ctx, &Request{

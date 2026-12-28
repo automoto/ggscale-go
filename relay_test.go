@@ -414,6 +414,48 @@ func TestRelayService_Move_should_use_the_newest_request_after_the_wait(t *testi
 	assert.Equal(t, "m2", ft.gotReq.Query.Get("match_id"))
 }
 
+// The server sends the notice again each minute until MoveBy.
+func TestRelayService_Move_should_ignore_a_repeated_notice_during_a_move(t *testing.T) {
+	c, ft := moveClient(t, func(*Request) (any, error) { return credsFor("turn:a"), nil })
+	_, err := c.Relay.GetCredentials(context.Background())
+	require.NoError(t, err)
+	ev := RelayDrainingEvent{TurnURLs: []string{"turn:a"}, MoveBy: time.Now().Add(time.Hour)}
+	waits, repeatMoved := 0, true
+	c.Relay.after = func(time.Duration) <-chan time.Time {
+		waits++
+		if waits == 1 {
+			_, repeatMoved, _ = c.Relay.Move(context.Background(), ev)
+		}
+		ch := make(chan time.Time, 1)
+		ch <- time.Now()
+		return ch
+	}
+
+	_, moved, err := c.Relay.Move(context.Background(), ev)
+
+	require.NoError(t, err)
+	assert.True(t, moved)
+	assert.False(t, repeatMoved)
+	assert.Equal(t, 2, ft.callCount, "the first credentials and one move")
+}
+
+func TestRelayService_Move_should_try_again_after_a_failed_move(t *testing.T) {
+	c, ft := moveClient(t, func(*Request) (any, error) { return credsFor("turn:a"), nil })
+	c.Relay.jitter = func(time.Duration) time.Duration { return 0 }
+	_, err := c.Relay.GetCredentials(context.Background())
+	require.NoError(t, err)
+	ev := RelayDrainingEvent{TurnURLs: []string{"turn:a"}, MoveBy: time.Now().Add(time.Hour)}
+	ft.respond = func(*Request) (any, error) { return nil, &Error{Status: http.StatusBadRequest} }
+	_, _, err = c.Relay.Move(context.Background(), ev)
+	require.Error(t, err)
+	ft.respond = func(*Request) (any, error) { return credsFor("turn:b"), nil }
+
+	_, moved, err := c.Relay.Move(context.Background(), ev)
+
+	require.NoError(t, err)
+	assert.True(t, moved)
+}
+
 func TestRelayService_Move_should_forget_the_oldest_url_after_64(t *testing.T) {
 	c, ft := moveClient(t, func(*Request) (any, error) { return credsFor("turn:a"), nil })
 	_, err := c.Relay.GetCredentials(context.Background())
