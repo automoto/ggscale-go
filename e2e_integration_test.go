@@ -55,10 +55,14 @@ func TestIntegration_E2E_RelayMatch(t *testing.T) {
 
 	host, guest := matchPair(ctx, t, "gopher-bash-it")
 	for _, p := range []e2ePeer{host, guest} {
-		assert.ElementsMatch(t, []string{itTURNURL, itTURNURL2}, p.creds.URLs)
+		require.Len(t, p.creds.URLs, 1, "credentials list one relay")
+		assert.Contains(t, []string{itTURNURL, itTURNURL2}, p.creds.URLs[0])
 		assert.Equal(t, []string{itSTUNURL}, p.creds.STUNURLs)
 		assert.Equal(t, itRelayRegion, p.creds.Region)
 	}
+
+	require.Equal(t, host.creds.URLs, guest.creds.URLs, "one match has one relay")
+	relayURL := host.creds.URLs[0]
 
 	// A long session renews its credentials with KeepFresh; the first
 	// callback comes at once. The guest allocates with those.
@@ -69,8 +73,8 @@ func TestIntegration_E2E_RelayMatch(t *testing.T) {
 	}, ggscale.WithMatch(guest.match.MatchID), ggscale.WithRegion(itRelayRegion))
 	require.ErrorIs(t, err, context.Canceled)
 
-	connectThroughRelay(ctx, t, host, guest, allocateRelay(t, host.creds, itTURNURL),
-		allocateRelay(t, guest.creds, itTURNURL), ggscale.SignalKindOffer, ggscale.SignalKindAnswer)
+	connectThroughRelay(ctx, t, host, guest, allocateRelay(t, host.creds, relayURL),
+		allocateRelay(t, guest.creds, relayURL), ggscale.SignalKindOffer, ggscale.SignalKindAnswer)
 }
 
 // TestIntegration_E2E_RelayFailover drains the relay a match uses and

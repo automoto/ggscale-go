@@ -142,6 +142,39 @@ func TestFriends_Block_and_Unblock(t *testing.T) {
 	assert.Equal(t, "/v1/friends/42/unblock", ft.gotReq.Path)
 }
 
+func TestFriends_ByAccount_uses_the_account_routes(t *testing.T) {
+	const account = "9a1e3f60-0000-0000-0000-000000000002"
+	tests := []struct {
+		name, method, path, operation string
+		call                          func(*Client) error
+	}{
+		{
+			name: "remove", method: http.MethodDelete, path: "/v1/friends/accounts/" + account, operation: "deleteFriendByAccount",
+			call: func(c *Client) error { return c.Friends.RemoveByAccount(context.Background(), account) },
+		},
+		{
+			name: "unblock", method: http.MethodPost, path: "/v1/friends/accounts/" + account + "/unblock", operation: "unblockFriendByAccount",
+			call: func(c *Client) error { return c.Friends.UnblockByAccount(context.Background(), account) },
+		},
+		{
+			name: "escapes the id", method: http.MethodDelete, path: "/v1/friends/accounts/a%2Fb", operation: "deleteFriendByAccount",
+			call: func(c *Client) error { return c.Friends.RemoveByAccount(context.Background(), "a/b") },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ft := &fakeTransport{respond: func(*Request) (any, error) { return nil, nil }}
+			c := newClientWithFake(t, ft)
+
+			require.NoError(t, tt.call(c))
+
+			assert.Equal(t, tt.method, ft.gotReq.Method)
+			assert.Equal(t, tt.path, ft.gotReq.Path)
+			assert.Equal(t, tt.operation, ft.gotReq.OperationID)
+		})
+	}
+}
+
 func TestFriends_Accept_conflict_on_illegal_transition(t *testing.T) {
 	ft := &fakeTransport{
 		respond: func(*Request) (any, error) {

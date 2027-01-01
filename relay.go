@@ -22,9 +22,11 @@ type RelayService struct {
 	// lastOpts are the options of the newest credentials. issued holds every
 	// TURN URL issued to this client, oldest first: a session can stay on a
 	// relay after KeepFresh moved the newest credentials on. Move reads both.
+	// moving holds the TURN URLs that a running Move leaves.
 	mu       sync.Mutex
 	lastOpts relayOptions
 	issued   []string
+	moving   []string
 
 	// jitter and now replace the random wait and time.Now in tests.
 	jitter func(max time.Duration) time.Duration
@@ -134,6 +136,8 @@ const (
 // that relay. It returns (creds, true, nil); restart ICE with them. The request
 // keeps the match and region of the newest request. When the event is for
 // another relay, or there are no credentials yet, it returns (nil, false, nil).
+// It returns the same while another Move leaves that relay, because the server
+// sends the event again each minute until MoveBy.
 // A cancelled ctx returns ctx.Err().
 //
 // Move can block for up to a minute. Do not call it on the realtime read loop:
@@ -147,11 +151,18 @@ const (
 func (r *RelayService) Move(ctx context.Context, ev RelayDrainingEvent) (*Credentials, bool, error) {
 	r.mu.Lock()
 	i := slices.IndexFunc(ev.TurnURLs, func(u string) bool { return slices.Contains(r.issued, u) })
-	r.mu.Unlock()
-	if i < 0 {
+	if i < 0 || slices.Contains(r.moving, ev.TurnURLs[i]) {
+		r.mu.Unlock()
 		return nil, false, nil
 	}
 	moveFrom := ev.TurnURLs[i]
+	r.moving = append(r.moving, moveFrom)
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		r.moving = slices.DeleteFunc(r.moving, func(u string) bool { return u == moveFrom })
+		r.mu.Unlock()
+	}()
 
 	limit := max(min(relayMoveJitter, ev.MoveBy.Sub(r.clock())), 0)
 	jitter := rand.N(limit + 1) //nolint:gosec // spreads load, not a secret

@@ -15,7 +15,9 @@ import (
 // Friendships are account-scoped: both players must have linked
 // (non-anonymous) gg-scale accounts, otherwise the server answers 403
 // (ErrForbidden). Target players are addressed by their per-project
-// player ID (Friend.PlayerID, PlayerVerifyResult.PlayerID, etc.).
+// player ID (Friend.PlayerID, PlayerVerifyResult.PlayerID, etc.). A
+// friend with no player in this project has only Friend.AccountID: use
+// RemoveByAccount and UnblockByAccount for them.
 type FriendsService struct {
 	c *Client
 }
@@ -127,8 +129,8 @@ func (f *FriendsService) Accept(ctx context.Context, playerID int64) error {
 	}, nil)
 }
 
-// Reject declines a pending (or revokes an accepted) friend request
-// from playerID.
+// Reject declines a pending friend request from playerID. To end an
+// accepted friendship, use Remove.
 func (f *FriendsService) Reject(ctx context.Context, playerID int64) error {
 	return f.c.callProtected(ctx, &Request{
 		OperationID: "rejectFriend",
@@ -167,6 +169,28 @@ func (f *FriendsService) Unblock(ctx context.Context, playerID int64) error {
 	}, nil)
 }
 
+// RemoveByAccount is Remove for a Friend.AccountID. It also works when the
+// other person has no player in this project. Returns ErrNotFound when there
+// is nothing to remove. Needs server v0.11.6 or later.
+func (f *FriendsService) RemoveByAccount(ctx context.Context, accountID string) error {
+	return f.c.callProtected(ctx, &Request{
+		OperationID: "deleteFriendByAccount",
+		Method:      http.MethodDelete,
+		Path:        friendAccountPath(accountID),
+	}, nil)
+}
+
+// UnblockByAccount is Unblock for a Friend.AccountID. It also works when the
+// other person has no player in this project. Returns ErrNotFound when the
+// caller has no block on that account. Needs server v0.11.6 or later.
+func (f *FriendsService) UnblockByAccount(ctx context.Context, accountID string) error {
+	return f.c.callProtected(ctx, &Request{
+		OperationID: "unblockFriendByAccount",
+		Method:      http.MethodPost,
+		Path:        friendAccountPath(accountID) + "/unblock",
+	}, nil)
+}
+
 // RemoteAddrs returns the remote addresses an ACCEPTED friend has
 // published (see AccountService.SetRemoteAddrs). Non-friends and
 // blocked pairs get ErrForbidden.
@@ -189,4 +213,8 @@ type friendStatusResponse struct {
 
 func friendPath(playerID int64) string {
 	return "/v1/friends/" + strconv.FormatInt(playerID, 10)
+}
+
+func friendAccountPath(accountID string) string {
+	return "/v1/friends/accounts/" + url.PathEscape(accountID)
 }
